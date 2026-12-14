@@ -419,11 +419,17 @@
     margin: 10px 0 8px;
   }
   .menu-key-btns { display: flex; flex-wrap: wrap; gap: 8px; }
-  .menu-toast {
-    margin-top: 10px; padding: 10px 14px; border-radius: 12px;
-    background: var(--ok-soft); border: 1px solid rgba(4, 120, 87, 0.35);
-    color: var(--ok); font-size: 0.9rem; font-weight: 700;
+  .menu-live-cam {
+    margin-bottom: 14px; border: 2px solid var(--ok); border-radius: 16px;
+    overflow: hidden; background: #0f172a;
   }
+  .menu-live-cam video {
+    display: block; width: 100%; max-height: 55vh; object-fit: cover; background: #0f172a;
+  }
+  .menu-live-bar {
+    display: flex; gap: 10px; padding: 12px; background: #0f172a;
+  }
+  .menu-live-bar .cam-btn { min-height: 48px; }
 
   /* Mobile Bottom Nav */
   .mobile-nav {
@@ -488,7 +494,6 @@
       <h1>金澤・宇奈月溫泉・富山五日遊</h1>
       <p class="hero-meta" id="heroMeta"></p>
       <div id="todayNotice" hidden></div>
-      <div id="keyImportNotice" class="menu-toast no-print" hidden></div>
       <div class="controls no-print">
         <div class="seg" role="group" aria-label="團員分組顯示">
           <button data-group="all" class="active">全體 13 人</button>
@@ -585,8 +590,16 @@
       <input type="file" id="menuGalleryInput" accept="image/*" hidden>
 
       <div class="menu-actions">
-        <button type="button" class="cam-btn" id="btnMenuCamera">📷 開啟手機鏡頭拍照</button>
+        <button type="button" class="cam-btn" id="btnMenuCamera">📷 開啟鏡頭直接拍照</button>
         <button type="button" class="cam-btn secondary" id="btnMenuGallery">🖼️ 從相簿選照片</button>
+      </div>
+
+      <div id="menuLiveCamWrap" class="menu-live-cam" hidden>
+        <video id="menuVideo" playsinline autoplay muted></video>
+        <div class="menu-live-bar">
+          <button type="button" class="cam-btn" id="btnMenuSnap" style="flex:1;">📸 拍下菜單並翻譯</button>
+          <button type="button" class="cam-btn secondary" id="btnMenuCancelCam" style="width:auto;padding:10px 16px;">取消</button>
+        </div>
       </div>
 
       <div id="menuPreviewWrap" class="menu-preview-wrap" hidden>
@@ -1211,11 +1224,6 @@
           window.history.replaceState(null, '', window.location.pathname + window.location.search);
         }
       } catch (e) {}
-      var notice = document.getElementById('keyImportNotice');
-      if (notice) {
-        notice.hidden = false;
-        notice.textContent = '✅ 已自動匯入家族菜單翻譯設定，點下方「📷 拍照翻譯菜單」即可直接使用！';
-      }
     }
   }
 
@@ -1556,17 +1564,116 @@
   var galInput = document.getElementById('menuGalleryInput');
   var btnMenuCamera = document.getElementById('btnMenuCamera');
   var btnMenuGallery = document.getElementById('btnMenuGallery');
-  if (btnMenuCamera && camInput) {
-    btnMenuCamera.addEventListener('click', function() {
-      camInput.value = '';
-      camInput.click();
+  var liveCamWrap = document.getElementById('menuLiveCamWrap');
+  var menuVideo = document.getElementById('menuVideo');
+  var btnMenuSnap = document.getElementById('btnMenuSnap');
+  var btnMenuCancelCam = document.getElementById('btnMenuCancelCam');
+  var liveCamStream = null;
+
+  function stopLiveCamera() {
+    if (liveCamStream) {
+      try {
+        liveCamStream.getTracks().forEach(function(t) { t.stop(); });
+      } catch (e) {}
+      liveCamStream = null;
+    }
+    if (menuVideo) menuVideo.srcObject = null;
+    if (liveCamWrap) liveCamWrap.hidden = true;
+  }
+
+  function startLiveCamera() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      if (camInput) {
+        camInput.value = '';
+        camInput.click();
+      }
+      return;
+    }
+    stopLiveCamera();
+    setMenuStatus('', '<div class="menu-spinner"></div><div>正在開啟相機鏡頭…</div>');
+    navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+      audio: false
+    }).then(function(stream) {
+      liveCamStream = stream;
+      if (menuVideo) {
+        menuVideo.srcObject = stream;
+        menuVideo.play().catch(function() {});
+      }
+      if (liveCamWrap) liveCamWrap.hidden = false;
+      var previewWrap = document.getElementById('menuPreviewWrap');
+      if (previewWrap) previewWrap.hidden = true;
+      setMenuStatus('', '');
+    }).catch(function(err) {
+      stopLiveCamera();
+      var name = err && err.name ? err.name : '';
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+        setMenuStatus('error', '⚠️ 未允許網頁存取相機權限。請在瀏覽器網址列允許相機，或改用「🖼️ 從相簿選照片」。');
+      } else if (camInput) {
+        setMenuStatus('', '');
+        camInput.value = '';
+        camInput.click();
+      } else {
+        setMenuStatus('error', '⚠️ 無法開啟相機鏡頭，請改用「🖼️ 從相簿選照片」。');
+      }
     });
+  }
+
+  function captureLiveFrame() {
+    if (!menuVideo || !menuVideo.videoWidth || !menuVideo.videoHeight) {
+      setMenuStatus('error', '⚠️ 相機畫面尚未就緒，請稍候 1 秒再按拍照。');
+      return;
+    }
+    var maxSide = 1400;
+    var w = menuVideo.videoWidth;
+    var h = menuVideo.videoHeight;
+    if (w > maxSide || h > maxSide) {
+      if (w >= h) {
+        h = Math.round(h * (maxSide / w));
+        w = maxSide;
+      } else {
+        w = Math.round(w * (maxSide / h));
+        h = maxSide;
+      }
+    }
+    var canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    canvas.getContext('2d').drawImage(menuVideo, 0, 0, w, h);
+    var dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+    var base64 = dataUrl.split(',')[1] || '';
+    stopLiveCamera();
+    var imgObj = { dataUrl: dataUrl, base64: base64, mimeType: 'image/jpeg' };
+    lastMenuImage = imgObj;
+    var wrap = document.getElementById('menuPreviewWrap');
+    var imgEl = document.getElementById('menuPreviewImg');
+    if (wrap && imgEl) {
+      imgEl.src = imgObj.dataUrl;
+      wrap.hidden = false;
+    }
+    runMenuTranslation(imgObj);
+  }
+
+  if (btnMenuCamera) {
+    btnMenuCamera.addEventListener('click', startLiveCamera);
+  }
+  if (camInput) {
     camInput.addEventListener('change', function() {
       if (camInput.files && camInput.files[0]) handleMenuFileSelected(camInput.files[0]);
     });
   }
+  if (btnMenuSnap) {
+    btnMenuSnap.addEventListener('click', captureLiveFrame);
+  }
+  if (btnMenuCancelCam) {
+    btnMenuCancelCam.addEventListener('click', function() {
+      stopLiveCamera();
+      setMenuStatus('', '');
+    });
+  }
   if (btnMenuGallery && galInput) {
     btnMenuGallery.addEventListener('click', function() {
+      stopLiveCamera();
       galInput.value = '';
       galInput.click();
     });
@@ -1647,13 +1754,17 @@
   document.querySelectorAll('[data-close]').forEach(function(btn) {
     btn.addEventListener('click', function() {
       var id = btn.getAttribute('data-close');
+      if (id === 'modalMenu') stopLiveCamera();
       var m = document.getElementById(id);
       if (m) m.classList.remove('open');
     });
   });
   document.querySelectorAll('.modal-backdrop').forEach(function(backdrop) {
     backdrop.addEventListener('click', function(e) {
-      if (e.target === backdrop) backdrop.classList.remove('open');
+      if (e.target === backdrop) {
+        if (backdrop.id === 'modalMenu') stopLiveCamera();
+        backdrop.classList.remove('open');
+      }
     });
   });
 
