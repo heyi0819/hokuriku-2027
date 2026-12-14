@@ -37,6 +37,7 @@
     --warn-soft: rgba(251, 113, 133, 0.13);
   }
   *, *::before, *::after { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   html {
     font-family: "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", "Hiragino Sans", system-ui, -apple-system, sans-serif;
     font-size: 17px;
@@ -619,6 +620,7 @@
 
       <div style="margin-top:12px;font-size:0.82rem;color:var(--dim);text-align:center;">
         小提醒：拍照時請盡量對焦清晰、避免反光 · 備用工具：<a class="vjw-link" href="https://translate.google.com/?sl=ja&tl=zh-TW&op=images" target="_blank" rel="noopener noreferrer">Google 圖片翻譯</a>
+        <span id="menuAdminToggleWrap" hidden> · <button type="button" id="btnToggleMenuKeyBox" style="background:none;border:none;color:var(--dim);text-decoration:underline;cursor:pointer;font-size:inherit;padding:0;">進階設定</button></span>
       </div>
     </div>
   </div>
@@ -1167,6 +1169,7 @@
   // Menu Camera Translator (Gemini API + Family Share Link)
   // =========================================================================
   var STORAGE_MENU_KEY = 'hokuriku_2027_menu_key';
+  var STORAGE_MENU_SHARED = 'hokuriku_2027_menu_shared';
   var MENU_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.8-flash'];
   var lastMenuImage = null;
   var lastMenuItems = [];
@@ -1174,11 +1177,24 @@
   function getMenuKey() {
     try { return (localStorage.getItem(STORAGE_MENU_KEY) || '').trim(); } catch (e) { return ''; }
   }
-  function saveMenuKey(k) {
-    try { localStorage.setItem(STORAGE_MENU_KEY, (k || '').trim()); } catch (e) {}
+  function isMenuSharedMode() {
+    try { return localStorage.getItem(STORAGE_MENU_SHARED) === '1'; } catch (e) { return false; }
+  }
+  function saveMenuKey(k, isShared) {
+    try {
+      localStorage.setItem(STORAGE_MENU_KEY, (k || '').trim());
+      if (isShared) {
+        localStorage.setItem(STORAGE_MENU_SHARED, '1');
+      } else {
+        localStorage.removeItem(STORAGE_MENU_SHARED);
+      }
+    } catch (e) {}
   }
   function clearMenuKey() {
-    try { localStorage.removeItem(STORAGE_MENU_KEY); } catch (e) {}
+    try {
+      localStorage.removeItem(STORAGE_MENU_KEY);
+      localStorage.removeItem(STORAGE_MENU_SHARED);
+    } catch (e) {}
   }
 
   function importKeyFromHash() {
@@ -1189,7 +1205,7 @@
     var decoded = '';
     try { decoded = decodeURIComponent(m[1]).trim(); } catch (e) { decoded = m[1].trim(); }
     if (decoded.length >= 10) {
-      saveMenuKey(decoded);
+      saveMenuKey(decoded, true);
       try {
         if (window.history && window.history.replaceState) {
           window.history.replaceState(null, '', window.location.pathname + window.location.search);
@@ -1205,9 +1221,11 @@
 
   function syncMenuKeyUi() {
     var key = getMenuKey();
+    var shared = isMenuSharedMode();
     var badge = document.getElementById('menuKeyBadge');
     var details = document.getElementById('menuKeyDetails');
     var input = document.getElementById('menuKeyInput');
+    var adminToggleWrap = document.getElementById('menuAdminToggleWrap');
     if (input) input.value = key;
     if (badge) {
       if (key) {
@@ -1219,7 +1237,15 @@
       }
     }
     if (details) {
-      details.open = !key;
+      if (key && shared) {
+        details.hidden = true;
+        details.open = false;
+        if (adminToggleWrap) adminToggleWrap.hidden = false;
+      } else {
+        details.hidden = false;
+        details.open = !key;
+        if (adminToggleWrap) adminToggleWrap.hidden = true;
+      }
     }
   }
 
@@ -1589,6 +1615,17 @@
       clearMenuKey();
       syncMenuKeyUi();
       showMenuKeyMsg('已清除本機儲存的翻譯金鑰。', false);
+    });
+  }
+
+  var btnToggleMenuKeyBox = document.getElementById('btnToggleMenuKeyBox');
+  if (btnToggleMenuKeyBox) {
+    btnToggleMenuKeyBox.addEventListener('click', function() {
+      var details = document.getElementById('menuKeyDetails');
+      if (details) {
+        details.hidden = !details.hidden;
+        if (!details.hidden) details.open = true;
+      }
     });
   }
 
